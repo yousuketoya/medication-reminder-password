@@ -940,13 +940,13 @@
 
     <script>
         // ===== パスワード認証 =====
-        const APP_PASSWORD = "1234"; // ←ここを職員共有のパスワードに変更してください
-
         function checkLoginPassword() {
             const input = document.getElementById("login-password").value;
-            if (input === APP_PASSWORD) {
+            if (input === getPassword()) {
                 sessionStorage.setItem("loggedIn", "yes");
                 document.getElementById("login-overlay").style.display = "none";
+                document.getElementById("login-password").value = "";
+                document.getElementById("login-error").style.display = "none";
             } else {
                 document.getElementById("login-error").style.display = "block";
                 document.getElementById("login-password").value = "";
