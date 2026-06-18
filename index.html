@@ -812,6 +812,7 @@
         <div id="user-list"></div>
 
         <div class="btn-group" style="margin-top:10px;">
+            <button onclick="bulkConfirm()" style="background:#2e7d32; flex:1;">✅ 選択服薬完了</button>
             <button onclick="deleteSelected()" style="background:#d32f2f; flex:1;">🗑 選択削除</button>
             <button onclick="resetStatus()" style="background:#555; flex:1;">🔄 服薬リセット</button>
         </div>
@@ -865,14 +866,46 @@
             <input type="hidden" id="import-mode">
             <button onclick="initializeAll()" style="background:#333; width:100%; margin-top:12px;">⚠️ 全データ初期化</button>
 
+            <!-- パスワード変更 -->
+            <div
+                style="background:#fff3e0; border:1px solid #ffcc80; border-radius:8px; padding:12px; margin-top:14px;">
+                <strong
+                    style="display:block; text-align:center; font-size:1.05em; margin-bottom:10px; color:#e65100;">🔐
+                    パスワード変更</strong>
+                <input type="password" id="new-password" placeholder="新しいパスワード"
+                    style="width:100%; padding:8px; border:1px solid #ccc; border-radius:5px; font-size:14px; margin-bottom:8px;">
+                <input type="password" id="new-password-confirm" placeholder="確認用（もう一度）"
+                    style="width:100%; padding:8px; border:1px solid #ccc; border-radius:5px; font-size:14px; margin-bottom:8px;">
+                <button onclick="changePassword()" style="width:100%; background:#e65100;">変更する</button>
+            </div>
+
             <!-- 職員マスタ -->
             <div class="staff-form-box">
                 <strong>👥 職員マスタ登録</strong>
-                <div style="display:flex; gap:8px;">
+
+                <!-- 1人ずつ追加 -->
+                <div style="display:flex; gap:8px; margin-bottom:10px;">
                     <input type="text" id="new-staff-name" placeholder="職員名を入力"
                         style="flex:1; padding:8px; border:1px solid #ccc; border-radius:5px; font-size:14px;">
                     <button onclick="addStaff()" style="padding:8px 12px;">追加</button>
                 </div>
+
+                <!-- まとめて入力 -->
+                <textarea id="bulk-staff-input" placeholder="まとめて入力（カンマ区切り or 1行1人）&#10;例：田中 一郎, 鈴木 花子, 山田 太郎"
+                    style="width:100%; height:70px; padding:8px; border:1px solid #ccc; border-radius:5px; font-size:13px; font-family:sans-serif; margin-bottom:6px; resize:vertical;"></textarea>
+                <button onclick="bulkAddStaff()" style="width:100%; background:#2e7d32; margin-bottom:10px;">👥
+                    まとめて追加</button>
+
+                <!-- CSVインポート -->
+                <div style="display:flex; gap:8px; margin-bottom:10px;">
+                    <button onclick="exportStaffCSV()"
+                        style="flex:1; font-size:12px; padding:8px; background:#008080;">📤 CSV書き出し</button>
+                    <button onclick="triggerStaffCSVImport()"
+                        style="flex:1; font-size:12px; padding:8px; background:#1a237e;">📥 CSV読み込み</button>
+                </div>
+                <input type="file" id="staff-csv-input" style="display:none" accept=".csv"
+                    onchange="handleStaffCSV(event)">
+
                 <div id="staff-list" style="margin-top:10px;"></div>
             </div>
         </div>
@@ -935,6 +968,9 @@
         const BACKUP_DATE_KEY = "last_backup_date";
         const STAFF_KEY = "daycare_staff_v1";
         const LOG_KEY = "daycare_med_log_v1";
+        const PASSWORD_KEY = "daycare_password_v1";
+        const DEFAULT_PASSWORD = "1234";
+
 
         let users = JSON.parse(localStorage.getItem(STORAGE_KEY)) || [];
         let staffList = JSON.parse(localStorage.getItem(STAFF_KEY)) || [];
@@ -945,12 +981,30 @@
         let alarmStopped = false;
         let lastAlarmMinute = null;
         let pendingMedUserId = null;
+        let pendingMedUserIds = null; // ← 追加：一括確認用
         let pendingActionType = 'confirm';
         let currentSelectedDay = ["日", "月", "火", "水", "木", "金", "土"][new Date().getDay()];
 
         // スヌーズ用
         let snoozeTimer = null;
         let snoozeCountdownTimer = null;
+
+        // ===== パスワード =====
+        function getPassword() {
+            return localStorage.getItem(PASSWORD_KEY) || DEFAULT_PASSWORD;
+        }
+
+        function changePassword() {
+            const np = document.getElementById("new-password").value;
+            const np2 = document.getElementById("new-password-confirm").value;
+            if (!np) return alert("新しいパスワードを入力してください");
+            if (np !== np2) return alert("確認用パスワードが一致しません");
+            localStorage.setItem(PASSWORD_KEY, np);
+            document.getElementById("new-password").value = "";
+            document.getElementById("new-password-confirm").value = "";
+            showToast("🔐 パスワードを変更しました");
+        }
+
 
         document.getElementById("reset-time-input").value = autoResetTime;
 
@@ -1126,6 +1180,58 @@
                 : `✅ 全員完了（服薬率 ${rate}%）`;
         }
 
+        // ===== 一括服薬確認 =====
+        function bulkConfirm() {
+            const checked = Array.from(document.querySelectorAll('.delete-check:checked')).map(cb => cb.value);
+            if (checked.length === 0) return alert("確認する利用者を選択してください");
+
+            const targets = users.filter(u => checked.includes(u.id) && u.status !== '完了');
+            if (targets.length === 0) return alert("選択された方は全員すでに服薬完了済みです");
+
+            pendingMedUserIds = targets.map(u => u.id);
+            pendingActionType = 'bulk-confirm';
+
+            const inner = document.getElementById("staff-modal-inner");
+            const title = document.getElementById("staff-modal-title");
+            inner.className = 'staff-modal-content';
+            title.textContent = '👤 確認した職員を選んでください';
+            document.getElementById("staff-modal-target").innerHTML =
+                `<strong>${targets.length}名</strong> をまとめて服薬完了にします<br>` +
+                targets.map(u => `・${u.name}（${u.time}）`).join('<br>');
+
+            const list = document.getElementById("staff-btn-list");
+            list.innerHTML = "";
+            if (staffList.length === 0) {
+                list.innerHTML = '<p style="color:#d32f2f;font-size:13px;">職員が登録されていません。<br>データ管理エリアから登録してください。</p>';
+            } else {
+                staffList.forEach(staff => {
+                    const btn = document.createElement("button");
+                    btn.textContent = staff;
+                    btn.onclick = () => confirmBulkMedication(staff);
+                    list.appendChild(btn);
+                });
+            }
+            document.getElementById("staff-modal").classList.add("show");
+        }
+
+        function confirmBulkMedication(staffName) {
+            const targets = users.filter(u => pendingMedUserIds.includes(u.id));
+            targets.forEach(u => {
+                u.status = '完了';
+                _addLog({ userName: u.name, time: u.time, medicine: u.medicine, staff: staffName, type: 'done' });
+            });
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(users));
+
+            if (isAudioEnabled && window.speechSynthesis) {
+                try { window.speechSynthesis.speak(new SpeechSynthesisUtterance(`${targets.length}名、服薬完了しました`)); } catch (e) { }
+            }
+
+            pendingMedUserIds = null;
+            closeStaffModal();
+            renderList();
+            showToast(`✅ ${targets.length}名 服薬確認しました`);
+        }
+
         // ===== 服薬確認（職員モーダル） =====
         function toggleMedication(id) {
             pendingMedUserId = id;
@@ -1176,6 +1282,7 @@
 
         function closeStaffModal() {
             pendingMedUserId = null;
+            pendingMedUserIds = null;
             document.getElementById("staff-modal").classList.remove("show");
         }
 
@@ -1408,6 +1515,76 @@
             document.getElementById("new-staff-name").value = "";
             renderStaffList();
             showToast(`${name} を登録しました`);
+        }
+
+        // ===== 職員まとめて追加 =====
+        function bulkAddStaff() {
+            const raw = document.getElementById("bulk-staff-input").value;
+            if (!raw.trim()) return alert("職員名を入力してください");
+
+            // 半角カンマ・全角カンマ・読点・改行すべてで分割
+            const names = raw
+                .split(/[\n\r,，、。]/)
+                .map(s => s.trim())
+                .filter(s => s.length > 0);
+
+            if (names.length === 0) return alert("正しく入力されているか確認してください");
+
+            let added = 0, skipped = 0;
+            names.forEach(name => {
+                if (staffList.includes(name)) { skipped++; return; }
+                staffList.push(name);
+                added++;
+            });
+
+            localStorage.setItem(STAFF_KEY, JSON.stringify(staffList));
+            document.getElementById("bulk-staff-input").value = "";
+            renderStaffList();
+
+            let msg = `${added}名を追加しました`;
+            if (skipped > 0) msg += `（${skipped}名は重複のためスキップ）`;
+            showToast(msg);
+        }
+
+        // ===== 職員CSV書き出し =====
+        function exportStaffCSV() {
+            if (staffList.length === 0) return alert("登録されている職員がいません");
+            let csv = "職員名\n" + staffList.map(s => s).join("\n");
+            const blob = new Blob([new Uint8Array([0xEF, 0xBB, 0xBF]), csv], { type: "text/csv;charset=utf-8;" });
+            const link = document.createElement("a");
+            link.href = URL.createObjectURL(blob);
+            link.download = "staff_list.csv";
+            link.click();
+            showToast("📤 職員リストをCSVで書き出しました");
+        }
+
+        // ===== 職員CSVインポート =====
+        function triggerStaffCSVImport() {
+            document.getElementById("staff-csv-input").click();
+        }
+
+        function handleStaffCSV(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = e => {
+                const rows = e.target.result.split('\n');
+                let added = 0, skipped = 0;
+                rows.forEach((row, i) => {
+                    const name = row.replace(/\r/g, '').trim();
+                    if (!name || name === '職員名') return; // ヘッダー行スキップ
+                    if (staffList.includes(name)) { skipped++; return; }
+                    staffList.push(name);
+                    added++;
+                });
+                localStorage.setItem(STAFF_KEY, JSON.stringify(staffList));
+                renderStaffList();
+                event.target.value = ""; // 同じファイルを再読込できるようリセット
+                let msg = `${added}名をCSVから追加しました`;
+                if (skipped > 0) msg += `（${skipped}名は重複のためスキップ）`;
+                showToast(msg);
+            };
+            reader.readAsText(file, 'UTF-8');
         }
 
         function removeStaff(i) {
